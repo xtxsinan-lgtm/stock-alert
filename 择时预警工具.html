@@ -13,7 +13,7 @@
   button:hover{background:#a93226;}
   .warn{background:#fdecea;border-left:6px solid #c0392b;padding:14px;margin:10px 0;font-size:20px;border-radius:6px;}
   .ok{background:#eafaf1;border-left:6px solid #1e8449;padding:14px;margin:10px 0;font-size:20px;border-radius:6px;}
-  .info{background:#f0f4fa;border-left:6px solid #2c5aa0;padding:12px;margin:10px 0;font-size:17px;border-radius:6px;}
+  .info{background:#f0f4fa;border-left:6px solid #2c5aa0;padding:12px;margin:10px 0;font-size:16px;border-radius:6px;line-height:1.7;}
   .title{font-size:24px;font-weight:bold;margin-bottom:6px;}
   .small{color:#777;font-size:15px;line-height:1.6;}
   #loading{display:none;font-size:20px;color:#888;}
@@ -21,13 +21,33 @@
   .legend{font-size:13px;color:#666;margin-bottom:6px;}
   .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin:0 4px 0 12px;vertical-align:middle;}
   .dot:first-child{margin-left:0;}
+  .tri{display:inline-block;width:0;height:0;margin:0 4px 0 12px;vertical-align:middle;}
+  .tri.up{border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:8px solid #16a085;}
+  .tri.down{border-left:5px solid transparent;border-right:5px solid transparent;border-top:8px solid #8e44ad;}
   .hoverInfo{font-size:13px;color:#333;min-height:18px;margin-bottom:4px;}
-  .chartWrap{position:relative;height:210px;margin-bottom:8px;touch-action:pan-y;}
+  .chartWrap{position:relative;height:230px;margin-bottom:8px;touch-action:pan-y;}
   .chartWrap.vol{height:130px;}
+  .chartWrap.brush{height:46px;touch-action:none;cursor:grab;margin-bottom:4px;}
   .chartWrap canvas{position:absolute;top:0;left:0;width:100%;height:100%;}
   .rangeBtns{text-align:right;margin-bottom:6px;}
   .rangeBtns button{font-size:13px;padding:4px 10px;margin:0 0 0 6px;border-radius:6px;background:#eee;color:#444;font-weight:normal;}
   .rangeBtns button.active{background:#c0392b;color:#fff;}
+  details.paramsBox{background:#fff;border-radius:12px;padding:16px 20px;margin:14px 0;box-shadow:0 1px 4px rgba(0,0,0,.08);}
+  details.paramsBox summary{font-size:17px;font-weight:bold;cursor:pointer;}
+  .paramGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:14px 0;}
+  .paramGrid label{font-size:14px;color:#333;display:flex;flex-direction:column;gap:4px;}
+  .paramGrid input{font-size:15px;padding:6px 8px;width:auto;border:1.5px solid #bbb;border-radius:6px;}
+  @media (max-width:480px){ .paramGrid{grid-template-columns:1fr;} }
+  .paramBtns{text-align:center;margin-top:6px;}
+  .paramBtns button{font-size:14px;padding:7px 16px;border-radius:6px;}
+  .paramBtns button.secondary{background:#888;}
+  .paramBtns button.secondary:hover{background:#666;}
+  table.tradeTable{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px;}
+  table.tradeTable th,table.tradeTable td{padding:6px 4px;text-align:center;border-bottom:1px solid #eee;}
+  table.tradeTable th{color:#888;font-weight:normal;}
+  table.tradeTable td.buy{color:#16a085;font-weight:bold;}
+  table.tradeTable td.sell{color:#8e44ad;font-weight:bold;}
+  .tradeWrap{max-height:260px;overflow-y:auto;border:1px solid #eee;border-radius:6px;}
 </style>
 </head>
 <body>
@@ -37,67 +57,196 @@
     <input id="code" placeholder="股票代码 如600519" maxlength="6" inputmode="numeric">
     <button onclick="run()">查 询</button>
   </div>
-  <p class="small" style="text-align:center">输入6位股票代码,回车或点查询。数据来自东方财富(免费公开行情)。</p>
+  <p class="small" style="text-align:center">输入6位股票代码,回车或点查询。数据来自腾讯财经(免费公开行情),自动拉取近10年历史。</p>
 </div>
 <div id="loading">⏳ 正在获取数据…</div>
 <div id="result"></div>
-<div class="box" id="chartBox" style="display:none">
-  <div class="rangeBtns" id="rangeBtns">
-    <button data-n="60" onclick="setRange(60)">60日</button>
-    <button data-n="120" onclick="setRange(120)" class="active">120日</button>
-    <button data-n="250" onclick="setRange(250)">250日</button>
+
+<details class="paramsBox" id="paramsBox">
+  <summary>⚙️ 信号参数(点击展开,可自行调整门槛)</summary>
+  <p class="small">下面两个信号结构对称:成交量条件相同,价格条件方向相反。默认值来自15只沪深300成分股的历史回测(见项目内《择时策略回测分析报告.md》"双向策略"一节)。调整后点"应用参数"会立即重新计算预警信号、图表买卖点与下方策略回测。</p>
+  <div class="paramGrid">
+    <label>成交量短期均线(日)<input id="pVolShort" type="number" value="5" min="2" max="120"></label>
+    <label>成交量长期均线(日)<input id="pVolLong" type="number" value="60" min="10" max="250"></label>
+    <label>放量倍数阈值(短/长均量 &gt;)<input id="pVolK" type="number" value="1.8" step="0.1" min="1" max="6"></label>
+    <label>涨跌幅统计窗口(日)<input id="pRetN" type="number" value="5" min="1" max="30"></label>
+    <label>卖出:顶部N日涨跌幅 &lt; (%)<input id="pTop" type="number" value="2" step="0.5"></label>
+    <label>买入:底部N日涨跌幅 &gt; (%)<input id="pBottom" type="number" value="-2" step="0.5"></label>
   </div>
-  <div class="chartTitle">价格走势</div>
+  <div class="paramBtns">
+    <button onclick="applyParams()">应用参数,重新计算</button>
+    <button class="secondary" onclick="resetParams()">恢复默认</button>
+  </div>
+</details>
+
+<div class="box" id="chartBox" style="display:none">
+  <div class="rangeBtns" id="btRangeBtns">
+    <button data-y="1" onclick="setBtRange(1)">近1年</button>
+    <button data-y="3" onclick="setBtRange(3)">近3年</button>
+    <button data-y="5" onclick="setBtRange(5)" class="active">近5年</button>
+    <button data-y="10" onclick="setBtRange(10)">近10年</button>
+  </div>
+  <div class="chartTitle">价格走势(含买卖点标记)</div>
   <div class="legend">
     <span class="dot" style="background:#c0392b"></span>收盘价
     <span class="dot" style="background:#2c5aa0"></span>MA20
     <span class="dot" style="background:#e67e22"></span>MA60
+    <span class="tri up"></span>买入
+    <span class="tri down"></span>卖出
   </div>
   <div class="hoverInfo" id="hoverInfo">&nbsp;</div>
   <div class="chartWrap"><canvas id="priceChart"></canvas></div>
   <div class="chartTitle">成交量走势</div>
   <div class="legend"><span class="dot" style="background:#c0392b"></span>收涨<span class="dot" style="background:#1e8449"></span>收跌</div>
   <div class="chartWrap vol"><canvas id="volChart"></canvas></div>
+  <div class="chartTitle">🔍 拖动查看历史区间(共 <span id="fullYearsLabel">-</span> 年数据,可拖动/点击调整显示范围)</div>
+  <div class="chartWrap brush"><canvas id="brushChart"></canvas></div>
 </div>
+
+<div class="box" id="btBox" style="display:none">
+  <div class="title" style="font-size:19px">📊 策略回测:放量滞跌买入 / 量增价滞卖出</div>
+  <div id="btSummary"></div>
+  <div class="tradeWrap"><table class="tradeTable" id="tradeTable"></table></div>
+</div>
+
 <div class="box small">
-  <b>四个预警信号说明</b>(均基于收盘数据,建议次日参考):<br>
-  ① <b>量增价滞</b>:5日平均成交量放大到60日的1.8倍以上、但5日涨幅不足2% —— 疑似高位出货;<br>
+  <b>五个信号说明</b>(均基于收盘数据,建议次日参考,门槛均可在上方"信号参数"中调整):<br>
+  ① <b>量增价滞</b>(卖出参考):成交量放大、但涨幅不足 —— 疑似高位出货;<br>
   ② <b>趋势破位</b>:收盘价跌破60日均线 —— 中期趋势转弱;<br>
   ③ <b>RSI过热回落</b>:RSI指标冲上75后跌破70 —— 短期过热降温;<br>
-  ④ <b>大盘风控</b>:沪深300指数低于200日均线 —— 系统性风险偏高。<br><br>
-  ⚠️ <b>重要提醒</b>:10年历史回测显示,这些信号能<b>适度降低回撤</b>,但<b>不能稳定提高收益</b>,
-  "量增价滞"信号后股票下跌概率约53%,只比抛硬币略高。请只作参考,不要当作买卖指令。本工具不构成投资建议。
+  ④ <b>大盘风控</b>:沪深300指数低于200日均线 —— 系统性风险偏高;<br>
+  ⑤ <b>放量滞跌</b>(买入参考):成交量放大、但跌幅有限 —— 疑似止跌承接,与①对称。<br><br>
+  ⚠️ <b>重要提醒</b>:15只沪深300成分股的历史回测显示,这套"放量滞跌买入/量增价滞卖出"双向策略在近1年、3年、5年均<b>没有稳定跑赢一直持有</b>(3年差距最大,5年基本打平)。信号能提供参考,但不构成投资建议,请勿据此直接买卖。
 </div>
 <script>
-var CB={};
-function jsonp(url){return new Promise(function(res,rej){
-  var id='cb'+Math.random().toString(36).slice(2);
-  CB[id]=function(d){res(d);delete CB[id];s.remove();};
-  var s=document.createElement('script');
-  s.src=url+'&cb=CB.'+id; s.onerror=function(){rej(new Error('网络错误'));s.remove();};
-  document.body.appendChild(s);
-  setTimeout(function(){if(CB[id]){rej(new Error('超时'));delete CB[id];s.remove();}},15000);
-});}
 function ma(a,n){var r=Array(a.length).fill(null),s=0;for(var i=0;i<a.length;i++){s+=a[i];if(i>=n)s-=a[i-n];if(i>=n-1)r[i]=s/n;}return r;}
 function rsi(c,n){n=n||14;var r=Array(c.length).fill(null),ag=0,al=0;
  for(var i=1;i<c.length;i++){var ch=c[i]-c[i-1],g=ch>0?ch:0,l=ch<0?-ch:0;
   if(i<=n){ag+=g/n;al+=l/n;if(i===n)r[i]=al===0?100:100-100/(1+ag/al);}
   else{ag=(ag*(n-1)+g)/n;al=(al*(n-1)+l)/n;r[i]=al===0?100:100-100/(1+ag/al);}}
  return r;}
-function secid(c){if(c==='000300')return '1.000300';return (/^[569]/.test(c)?'1.':'0.')+c;}
-async function getK(code,fqt){
-  var beg=new Date(Date.now()-420*864e5).toISOString().slice(0,10).replace(/-/g,'');
-  var u='https://push2his.eastmoney.com/api/qt/stock/kline/get?secid='+secid(code)+
-    '&fields1=f1,f3&fields2=f51,f53,f56&klt=101&fqt='+fqt+'&beg='+beg+'&end=20500101';
-  var j=await jsonp(u);
-  if(!j.data||!j.data.klines) throw new Error('未查到该代码');
-  return {name:j.data.name||code, rows:j.data.klines.map(function(s){var p=s.split(',');return [p[0],+p[1],+p[2]];})};
+/* 行情数据源: 腾讯行情接口(后复权,支持跨域直接fetch,分页拉取覆盖约10年历史) */
+function tcSym(code){ if(code==='000300') return 'sh000300'; return (/^[569]/.test(code)?'sh':'sz')+code; }
+async function fetchTcPage(sym,endDate,count,retries){
+  retries = retries==null?2:retries;
+  var url='https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param='+sym+',day,,'+(endDate||'')+','+count+',hfq';
+  for(var attempt=0; attempt<=retries; attempt++){
+    try{
+      var r=await fetch(url);
+      if(!r.ok) throw new Error('http '+r.status);
+      var j=await r.json();
+      var d=j.data && j.data[sym];
+      if(!d) throw new Error('未查到该代码');
+      var key = d.hfqday ? 'hfqday' : 'day';
+      var name = (d.qt && d.qt[sym] && d.qt[sym][1]) || null;
+      return {rows:d[key]||[], name:name};
+    }catch(e){
+      if(attempt===retries) throw new Error('网络错误');
+      await new Promise(function(res){setTimeout(res,800);});
+    }
+  }
+}
+async function getK(code,pages){
+  pages = pages||4;
+  var sym=tcSym(code);
+  var map={}, name=null, endDate=null;
+  for(var p=0;p<pages;p++){
+    var page=await fetchTcPage(sym,endDate,640);
+    if(page.name) name=page.name;
+    var rows=page.rows;
+    if(!rows.length) break;
+    rows.forEach(function(r){ map[r[0]]=[r[0],+r[2],+r[5]]; });
+    var oldest=rows[0][0];
+    if(endDate===oldest) break;
+    var dt=new Date(oldest+'T00:00:00Z'); dt.setUTCDate(dt.getUTCDate()-1);
+    endDate=dt.toISOString().slice(0,10);
+    if(rows.length<640) break;
+  }
+  var dates=Object.keys(map).sort();
+  if(!dates.length) throw new Error('未查到该代码');
+  return {name:name||code, rows:dates.map(function(d){return map[d];})};
 }
 
+/* ---------- 策略参数 ---------- */
+var DEFAULT_PARAMS={volShort:5, volLong:60, volK:1.8, retN:5, top:0.02, bottom:-0.02};
+var params=Object.assign({}, DEFAULT_PARAMS);
+function readParamsFromUI(){
+  params.volShort=parseInt(document.getElementById('pVolShort').value)||DEFAULT_PARAMS.volShort;
+  params.volLong=parseInt(document.getElementById('pVolLong').value)||DEFAULT_PARAMS.volLong;
+  params.volK=parseFloat(document.getElementById('pVolK').value)||DEFAULT_PARAMS.volK;
+  params.retN=parseInt(document.getElementById('pRetN').value)||DEFAULT_PARAMS.retN;
+  params.top=(parseFloat(document.getElementById('pTop').value)/100);
+  if(isNaN(params.top))params.top=DEFAULT_PARAMS.top;
+  params.bottom=(parseFloat(document.getElementById('pBottom').value)/100);
+  if(isNaN(params.bottom))params.bottom=DEFAULT_PARAMS.bottom;
+}
+function writeParamsToUI(){
+  document.getElementById('pVolShort').value=params.volShort;
+  document.getElementById('pVolLong').value=params.volLong;
+  document.getElementById('pVolK').value=params.volK;
+  document.getElementById('pRetN').value=params.retN;
+  document.getElementById('pTop').value=(params.top*100);
+  document.getElementById('pBottom').value=(params.bottom*100);
+}
+function resetParams(){
+  params=Object.assign({}, DEFAULT_PARAMS);
+  writeParamsToUI();
+  applyParams();
+}
+function applyParams(){
+  readParamsFromUI();
+  if(!fullData) return;
+  signals=computeSignals(fullData.close, fullData.vol, params);
+  renderWarnings();
+  computeAndRenderBacktest();
+}
+
+/* ---------- 信号 & 回测(与 roundtrip_backtest.py 逻辑一致) ---------- */
+function computeSignals(close, vol, p){
+  var vs=ma(vol,p.volShort), vl=ma(vol,p.volLong);
+  var n=close.length, buy=Array(n).fill(false), sell=Array(n).fill(false);
+  var ratio=Array(n).fill(null), retArr=Array(n).fill(null);
+  var warm=Math.max(p.volLong,p.retN);
+  for(var i=warm;i<n;i++){
+    if(vs[i]==null||vl[i]==null||vl[i]===0) continue;
+    var r=vs[i]/vl[i]; ratio[i]=r;
+    var rn=close[i]/close[i-p.retN]-1; retArr[i]=rn;
+    if(r>p.volK){
+      if(rn<p.top) sell[i]=true;
+      if(rn>p.bottom) buy[i]=true;
+    }
+  }
+  return {buy:buy, sell:sell, ratio:ratio, ret:retArr};
+}
+var COST=0.001;
+function roundtripReturn(dates,close,buy,sell,startI,endI){
+  var pos=0,cash=1,shares=0,pending=null,trades=[];
+  for(var i=startI;i<=endI;i++){
+    if(pending==='B'&&pos===0){shares=cash*(1-COST)/close[i];cash=0;pos=1;trades.push({side:'B',i:i,date:dates[i],price:close[i]});}
+    else if(pending==='S'&&pos===1){cash=shares*close[i]*(1-COST);shares=0;pos=0;trades.push({side:'S',i:i,date:dates[i],price:close[i]});}
+    pending=null;
+    if(i===endI) continue;
+    if(pos===0&&buy[i]) pending='B';
+    else if(pos===1&&sell[i]) pending='S';
+  }
+  var finalVal=cash+shares*close[endI];
+  return {ret:finalVal-1, trades:trades};
+}
+function buyHoldReturn(close,startI,endI){return close[endI]/close[startI]-1;}
+function findIndexOnOrAfter(dates,target){for(var i=0;i<dates.length;i++){if(dates[i]>=target)return i;}return dates.length-1;}
+function windowStartDate(endDateStr,years){
+  var p=endDateStr.split('-').map(Number);
+  var d=new Date(Date.UTC(p[0]-years,p[1]-1,p[2]));
+  return d.toISOString().slice(0,10);
+}
+function fmtPct(x){return (x>=0?'+':'')+(x*100).toFixed(1)+'%';}
+
 /* ---------- 图表(原生 canvas 绘制,不依赖任何外部库/CDN) ---------- */
-var chartData=null, curRange=120;
-var lastDatesFull=[], lastLabels=[], lastClose=[], lastM20=[], lastM60=[], lastVol=[];
-var PADL=46, PADR=10, PADT=10, PADB=20;
+var fullData=null, lastStock=null, lastIdx=null, signals=null;
+var btYears=5, btTrades=[];
+var viewStart=0, viewEnd=0;
+var lastDatesFull=[], lastLabels=[], lastClose=[], lastM20=[], lastM60=[], lastVol=[], lastMarkers=[];
+var PADL=46, PADR=10, PADT=18, PADB=20;
 
 function fmtVol(v){
   if(v>=1e8) return (v/1e8).toFixed(2)+'亿';
@@ -123,7 +272,7 @@ function drawXAxisLabels(ctx,W,H,labels,plotW){
     ctx.fillText(labels[idx], px, H-PADB+4);
   }
 }
-function drawPriceChart(canvas,labels,close,m20,m60,hoverIdx){
+function drawPriceChart(canvas,labels,close,m20,m60,hoverIdx,markers){
   var o=setupCanvas(canvas), ctx=o.ctx, W=o.w, H=o.h;
   ctx.clearRect(0,0,W,H);
   var n=close.length; if(n<2)return;
@@ -159,6 +308,22 @@ function drawPriceChart(canvas,labels,close,m20,m60,hoverIdx){
   drawLine(m60,'#e67e22',1.3);
   drawLine(m20,'#2c5aa0',1.3);
   drawLine(close,'#c0392b',2);
+  if(markers&&markers.length){
+    markers.forEach(function(mk){
+      if(mk.idx<0||mk.idx>=n)return;
+      var px=X(mk.idx), py=Y(mk.price);
+      ctx.beginPath();
+      if(mk.side==='B'){
+        ctx.fillStyle='#16a085';
+        var by=py+9;
+        ctx.moveTo(px,by); ctx.lineTo(px-5,by+8); ctx.lineTo(px+5,by+8); ctx.closePath(); ctx.fill();
+      }else{
+        ctx.fillStyle='#8e44ad';
+        var sy=py-9;
+        ctx.moveTo(px,sy); ctx.lineTo(px-5,sy-8); ctx.lineTo(px+5,sy-8); ctx.closePath(); ctx.fill();
+      }
+    });
+  }
   if(hoverIdx!=null){
     var hx=X(hoverIdx), hy=Y(close[hoverIdx]);
     ctx.strokeStyle='#aaa'; ctx.setLineDash([3,3]); ctx.lineWidth=1;
@@ -201,7 +366,7 @@ function drawVolChart(canvas,labels,vol,close,hoverIdx){
 function updateHover(idx){
   var priceCanvas=document.getElementById('priceChart'), volCanvas=document.getElementById('volChart');
   if(!priceCanvas||!lastLabels.length)return;
-  drawPriceChart(priceCanvas,lastLabels,lastClose,lastM20,lastM60,idx);
+  drawPriceChart(priceCanvas,lastLabels,lastClose,lastM20,lastM60,idx,lastMarkers);
   drawVolChart(volCanvas,lastLabels,lastVol,lastClose,idx);
   var info=document.getElementById('hoverInfo');
   if(idx==null){info.innerHTML='&nbsp;';return;}
@@ -212,22 +377,109 @@ function updateHover(idx){
   txt+='　成交量 '+fmtVol(v);
   info.innerHTML=txt;
 }
-function setRange(n){
-  curRange=n;
-  document.querySelectorAll('#rangeBtns button').forEach(function(b){b.classList.toggle('active', +b.dataset.n===n);});
-  if(chartData) renderCharts(chartData);
+function sliceForView(){
+  var dates=fullData.dates;
+  lastDatesFull=dates.slice(viewStart,viewEnd+1);
+  var spanDays=(new Date(lastDatesFull[lastDatesFull.length-1])-new Date(lastDatesFull[0]))/864e5;
+  var multiYear=spanDays>400;
+  lastLabels=lastDatesFull.map(function(x){return multiYear? x.slice(2,7): x.slice(5);});
+  lastClose=fullData.close.slice(viewStart,viewEnd+1);
+  lastM20=fullData.m20.slice(viewStart,viewEnd+1);
+  lastM60=fullData.m60.slice(viewStart,viewEnd+1);
+  lastVol=fullData.vol.slice(viewStart,viewEnd+1);
+  lastMarkers=btTrades.filter(function(t){return t.i>=viewStart&&t.i<=viewEnd;}).map(function(t){return {idx:t.i-viewStart,price:t.price,side:t.side};});
 }
-function renderCharts(data){
-  chartData=data;
-  var start=Math.max(0, data.dates.length-curRange);
-  lastDatesFull=data.dates.slice(start);
-  lastLabels=lastDatesFull.map(function(x){return x.slice(5);});
-  lastClose=data.close.slice(start);
-  lastM20=data.m20.slice(start);
-  lastM60=data.m60.slice(start);
-  lastVol=data.vol.slice(start);
-  document.getElementById('chartBox').style.display='block';
+function updateChartView(){
+  sliceForView();
   updateHover(null);
+  drawBrush();
+}
+
+/* ---------- 拖动区间选择(brush) ---------- */
+var brushState={dragging:null,startX:0,origStart:0,origEnd:0};
+function brushX(i,n,W){return 6+i/(n-1)*(W-12);}
+function drawBrush(){
+  var canvas=document.getElementById('brushChart');
+  if(!canvas||!fullData) return;
+  var o=setupCanvas(canvas), ctx=o.ctx, W=o.w, H=o.h;
+  ctx.clearRect(0,0,W,H);
+  var close=fullData.close, n=close.length;
+  if(n<2) return;
+  var minV=Math.min.apply(null,close), maxV=Math.max.apply(null,close);
+  var pad=(maxV-minV)*0.05||1; minV-=pad; maxV+=pad;
+  function X(i){return brushX(i,n,W);}
+  function Y(v){return 4+(1-(v-minV)/(maxV-minV))*(H-8);}
+  ctx.strokeStyle='#ccc'; ctx.lineWidth=1; ctx.beginPath();
+  for(var i=0;i<n;i++){var px=X(i),py=Y(close[i]); if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);}
+  ctx.stroke();
+  var sx=X(viewStart), ex=X(viewEnd);
+  ctx.fillStyle='rgba(192,57,43,.14)'; ctx.fillRect(sx,0,ex-sx,H);
+  ctx.strokeStyle='#c0392b'; ctx.lineWidth=1.4;
+  ctx.strokeRect(sx,1,Math.max(1,ex-sx),H-2);
+  ctx.fillStyle='#c0392b';
+  ctx.fillRect(sx-2,0,4,H); ctx.fillRect(ex-2,0,4,H);
+}
+function brushIdxFromClientX(clientX,canvas){
+  var rect=canvas.getBoundingClientRect();
+  var n=fullData.dates.length;
+  var frac=(clientX-rect.left-6)/(rect.width-12);
+  return Math.max(0,Math.min(n-1,Math.round(frac*(n-1))));
+}
+function onBrushStart(e){
+  if(!fullData) return;
+  var canvas=e.currentTarget;
+  var rect=canvas.getBoundingClientRect();
+  var n=fullData.dates.length; if(n<2) return;
+  var W=rect.width;
+  var sx=brushX(viewStart,n,W), ex=brushX(viewEnd,n,W);
+  var clientX = e.touches? e.touches[0].clientX : e.clientX;
+  var x=clientX-rect.left;
+  if(Math.abs(x-sx)<9){ brushState.dragging='left'; }
+  else if(Math.abs(x-ex)<9){ brushState.dragging='right'; }
+  else if(x>sx&&x<ex){ brushState.dragging='pan'; brushState.startX=x; brushState.origStart=viewStart; brushState.origEnd=viewEnd; }
+  else {
+    var idx=brushIdxFromClientX(clientX,canvas);
+    var span=viewEnd-viewStart;
+    var ns=Math.max(0,idx-Math.round(span/2));
+    var ne=Math.min(n-1,ns+span);
+    ns=Math.max(0,ne-span);
+    viewStart=ns; viewEnd=ne;
+    updateChartView();
+  }
+  e.preventDefault();
+}
+function onBrushMove(e){
+  if(!brushState.dragging||!fullData) return;
+  var canvas=document.getElementById('brushChart');
+  var rect=canvas.getBoundingClientRect();
+  var n=fullData.dates.length;
+  var clientX = e.touches? e.touches[0].clientX : e.clientX;
+  var idx=brushIdxFromClientX(clientX,canvas);
+  var minSpan=Math.min(15,n-1);
+  if(brushState.dragging==='left'){ viewStart=Math.max(0,Math.min(idx,viewEnd-minSpan)); }
+  else if(brushState.dragging==='right'){ viewEnd=Math.min(n-1,Math.max(idx,viewStart+minSpan)); }
+  else if(brushState.dragging==='pan'){
+    var W=rect.width;
+    var dxPix=(clientX-rect.left)-brushState.startX;
+    var dIdx=Math.round(dxPix/(W-12)*(n-1));
+    var span=brushState.origEnd-brushState.origStart;
+    var ns=brushState.origStart+dIdx, ne=brushState.origEnd+dIdx;
+    if(ns<0){ne-=ns;ns=0;}
+    if(ne>n-1){ns-=(ne-(n-1));ne=n-1;}
+    viewStart=ns; viewEnd=ne;
+  }
+  updateChartView();
+  e.preventDefault();
+}
+function onBrushEnd(){ brushState.dragging=null; }
+function attachBrushEvents(){
+  var canvas=document.getElementById('brushChart');
+  canvas.addEventListener('mousedown',onBrushStart);
+  window.addEventListener('mousemove',onBrushMove);
+  window.addEventListener('mouseup',onBrushEnd);
+  canvas.addEventListener('touchstart',onBrushStart,{passive:false});
+  canvas.addEventListener('touchmove',onBrushMove,{passive:false});
+  canvas.addEventListener('touchend',onBrushEnd);
 }
 function attachHoverEvents(){
   var priceCanvas=document.getElementById('priceChart'), volCanvas=document.getElementById('volChart');
@@ -254,10 +506,92 @@ function attachHoverEvents(){
   var resizeTimer=null;
   window.addEventListener('resize',function(){
     clearTimeout(resizeTimer);
-    resizeTimer=setTimeout(function(){ if(chartData) updateHover(null); },150);
+    resizeTimer=setTimeout(function(){ if(fullData){ updateHover(null); drawBrush(); } },150);
   });
 }
 attachHoverEvents();
+attachBrushEvents();
+
+/* ---------- 回测区间按钮 ---------- */
+function setBtRange(y){
+  btYears=y;
+  document.querySelectorAll('#btRangeBtns button').forEach(function(b){b.classList.toggle('active',+b.dataset.y===y);});
+  if(!fullData) return;
+  computeAndRenderBacktest();
+}
+function computeAndRenderBacktest(){
+  var dates=fullData.dates, close=fullData.close;
+  var endI=dates.length-1, endDate=dates[endI];
+  var sd=windowStartDate(endDate,btYears);
+  var startI=findIndexOnOrAfter(dates,sd);
+  var res=roundtripReturn(dates,close,signals.buy,signals.sell,startI,endI);
+  var bh=buyHoldReturn(close,startI,endI);
+  btTrades=res.trades;
+  viewStart=startI; viewEnd=endI;
+  renderBtSummary(res.ret,bh,dates[startI],dates[endI],res.trades.length);
+  renderTradesTable(res.trades,close,endI);
+  document.getElementById('fullYearsLabel').textContent=((new Date(dates[endI])-new Date(dates[0]))/864e5/365).toFixed(1);
+  updateChartView();
+}
+function renderBtSummary(stratRet,bhRet,startDate,endDate,ntrades){
+  var diff=stratRet-bhRet;
+  var actualYears=((new Date(endDate)-new Date(startDate))/864e5/365).toFixed(1);
+  var h='<div class="info">📅 回测区间: '+startDate+' ~ '+endDate+'(约 '+actualYears+' 年,若该股上市不足所选年限则从上市日起算)<br>';
+  h+='💰 策略收益: <b>'+fmtPct(stratRet)+'</b>　一直持有: <b>'+fmtPct(bhRet)+'</b>　差值: <b style="color:'+(diff>=0?'#1e8449':'#c0392b')+'">'+fmtPct(diff)+'</b><br>';
+  h+='🔁 共 '+ntrades+' 次买卖操作(单边成本0.1%)</div>';
+  document.getElementById('btSummary').innerHTML=h;
+}
+function renderTradesTable(trades,close,endI){
+  var t=document.getElementById('tradeTable');
+  if(!trades.length){
+    t.innerHTML='<tr><td style="padding:10px;color:#888">该时间范围内未触发任何买卖信号,等同于一直空仓(策略收益为0%)。</td></tr>';
+    return;
+  }
+  var rows='<tr><th>#</th><th>方向</th><th>日期</th><th>价格</th><th>本次交易盈亏</th></tr>';
+  var buyPrice=null;
+  trades.forEach(function(tr,idx){
+    var pnl='';
+    if(tr.side==='B'){ buyPrice=tr.price; }
+    else if(tr.side==='S'&&buyPrice!=null){ pnl=fmtPct(tr.price/buyPrice-1); buyPrice=null; }
+    rows+='<tr><td>'+(idx+1)+'</td><td class="'+(tr.side==='B'?'buy':'sell')+'">'+(tr.side==='B'?'买入':'卖出')+'</td><td>'+tr.date+'</td><td>'+tr.price.toFixed(2)+'</td><td>'+pnl+'</td></tr>';
+  });
+  if(buyPrice!=null){
+    var floatPnl=fmtPct(close[endI]/buyPrice-1);
+    rows+='<tr><td colspan="5" style="color:#888">(区间末仍持有,浮动盈亏 '+floatPnl+')</td></tr>';
+  }
+  t.innerHTML=rows;
+}
+
+/* ---------- 当日预警 ---------- */
+function renderWarnings(){
+  var dates=fullData.dates, close=fullData.close, i=dates.length-1;
+  var m60=fullData.m60, m20=fullData.m20;
+  var R=rsi(close);
+  var ic=lastIdx.close, im200=ma(ic,200);
+  var sellWarns=[], buyNotes=[];
+  if(signals.sell[i]){
+    var ratioS=signals.ratio[i], retS=signals.ret[i];
+    sellWarns.push('① 量增价滞:近'+params.retN+'日成交量放大到平时的 '+(ratioS!=null?ratioS.toFixed(1):'?')+' 倍,但'+params.retN+'日涨幅只有 '+(retS!=null?(retS*100).toFixed(1):'?')+'% —— 疑似高位出货,注意风险');
+  }
+  if(m60[i]&&close[i]<m60[i]) sellWarns.push('② 趋势破位:收盘价已跌破60日均线 —— 中期趋势转弱');
+  var hot=false,oh=false;
+  for(var j=Math.max(15,i-120);j<=i;j++){if(R[j]==null)continue;if(R[j]>75)hot=true;else if(R[j]<70&&hot){oh=(j===i);hot=false;}}
+  if(oh) sellWarns.push('③ RSI过热回落:RSI冲高到75以上后跌破70 —— 短期过热降温');
+  if(im200[ic.length-1]&&ic[ic.length-1]<im200[ic.length-1]) sellWarns.push('④ 大盘风控:沪深300指数低于200日均线 —— 大盘环境偏弱');
+  if(signals.buy[i]){
+    var ratioB=signals.ratio[i], retB=signals.ret[i];
+    buyNotes.push('⑤ 放量滞跌:近'+params.retN+'日成交量放大到平时的 '+(ratioB!=null?ratioB.toFixed(1):'?')+' 倍,但'+params.retN+'日跌幅只有 '+(retB!=null?(retB*100).toFixed(1):'?')+'% —— 疑似止跌承接,可关注(买入参考)');
+  }
+  var h='<div class="box"><div class="title">'+lastStock.name+'('+lastStock.code+')  '+dates[i]+'</div>';
+  if(sellWarns.length){h+=sellWarns.map(function(w){return '<div class="warn">⚠️ '+w+'</div>';}).join('');}
+  else{
+    var trend=(m20[i]&&close[i]>m20[i]&&m20[i]>m60[i])?'上升趋势(价格>20日线>60日线)':'震荡/中性';
+    h+='<div class="ok">✅ 当前无风险预警信号。趋势状态:'+trend+'</div>';
+  }
+  if(buyNotes.length){h+=buyNotes.map(function(w){return '<div class="ok">💡 '+w+'</div>';}).join('');}
+  h+='</div>';
+  document.getElementById('result').innerHTML=h;
+}
 
 async function run(){
   var code=document.getElementById('code').value.trim();
@@ -265,33 +599,18 @@ async function run(){
   document.getElementById('loading').style.display='block';
   document.getElementById('result').innerHTML='';
   document.getElementById('chartBox').style.display='none';
+  document.getElementById('btBox').style.display='none';
   try{
-    var st=await getK(code,2), idx=await getK('000300',0);
+    var st=await getK(code), idx=await getK('000300');
     var dates=st.rows.map(r=>r[0]), close=st.rows.map(r=>r[1]), vol=st.rows.map(r=>r[2]);
-    var i=close.length-1;
-    var m20=ma(close,20), m60=ma(close,60), v5=ma(vol,5), v60=ma(vol,60), R=rsi(close);
-    var ic=idx.rows.map(r=>r[1]), im200=ma(ic,200);
-    var warns=[];
-    var r5=close[i]/close[i-5]-1;
-    if(v5[i]>1.8*v60[i] && r5<0.02)
-      warns.push('① 量增价滞:近5日成交量放大到平时的 '+(v5[i]/v60[i]).toFixed(1)+' 倍,但5日涨幅只有 '+(r5*100).toFixed(1)+'% —— 疑似高位出货,注意风险');
-    if(m60[i]&&close[i]<m60[i]) warns.push('② 趋势破位:收盘价已跌破60日均线 —— 中期趋势转弱');
-    var hot=false,oh=false;
-    for(var j2=Math.max(15,i-120);j2<=i;j2++){if(R[j2]==null)continue;if(R[j2]>75)hot=true;else if(R[j2]<70&&hot){oh=(j2===i);hot=false;}}
-    if(oh) warns.push('③ RSI过热回落:RSI冲高到75以上后跌破70 —— 短期过热降温');
-    if(im200[ic.length-1]&&ic[ic.length-1]<im200[ic.length-1]) warns.push('④ 大盘风控:沪深300指数低于200日均线 —— 大盘环境偏弱');
-    var h='<div class="box"><div class="title">'+st.name+'('+code+')  '+dates[i]+'</div>';
-    if(warns.length){h+=warns.map(w=>'<div class="warn">⚠️ '+w+'</div>').join('');}
-    else{
-      var trend=(m20[i]&&close[i]>m20[i]&&m20[i]>m60[i])?'上升趋势(价格>20日线>60日线)':'震荡/中性';
-      h+='<div class="ok">✅ 当前无预警信号。趋势状态:'+trend+'</div>';
-    }
-    var hist=[];
-    for(var j3=Math.max(60,i-90);j3<i;j3++){if(v5[j3]>1.8*v60[j3]&&close[j3]/close[j3-5]-1<0.02)hist.push(dates[j3]);}
-    if(hist.length)h+='<div class="info">近90天出现过"量增价滞"信号的日期:'+hist.join('、')+'</div>';
-    h+='</div>';
-    document.getElementById('result').innerHTML=h;
-    renderCharts({dates:dates, close:close, m20:m20, m60:m60, vol:vol});
+    lastStock={code:code,name:st.name,dates:dates,close:close,vol:vol};
+    lastIdx={close:idx.rows.map(r=>r[1])};
+    fullData={dates:dates,close:close,vol:vol,m20:ma(close,20),m60:ma(close,60)};
+    signals=computeSignals(fullData.close,fullData.vol,params);
+    renderWarnings();
+    document.getElementById('chartBox').style.display='block';
+    document.getElementById('btBox').style.display='block';
+    computeAndRenderBacktest();
   }catch(e){
     document.getElementById('result').innerHTML='<div class="box"><div class="warn">查询失败:'+e.message+'。请检查代码是否正确、网络是否正常。</div></div>';
   }
