@@ -4,7 +4,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>A股个股择时预警工具</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
 <style>
   body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;max-width:720px;margin:0 auto;padding:20px;background:#f5f6f8;color:#222;}
   h1{font-size:26px;text-align:center;}
@@ -18,11 +17,16 @@
   .title{font-size:24px;font-weight:bold;margin-bottom:6px;}
   .small{color:#777;font-size:15px;line-height:1.6;}
   #loading{display:none;font-size:20px;color:#888;}
-  .chartTitle{font-size:16px;font-weight:bold;color:#444;margin:4px 0 8px;}
-  .chartWrap{position:relative;height:210px;margin-bottom:8px;}
+  .chartTitle{font-size:16px;font-weight:bold;color:#444;margin:4px 0 4px;}
+  .legend{font-size:13px;color:#666;margin-bottom:6px;}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin:0 4px 0 12px;vertical-align:middle;}
+  .dot:first-child{margin-left:0;}
+  .hoverInfo{font-size:13px;color:#333;min-height:18px;margin-bottom:4px;}
+  .chartWrap{position:relative;height:210px;margin-bottom:8px;touch-action:pan-y;}
   .chartWrap.vol{height:130px;}
+  .chartWrap canvas{position:absolute;top:0;left:0;width:100%;height:100%;}
   .rangeBtns{text-align:right;margin-bottom:6px;}
-  .rangeBtns button{font-size:13px;padding:4px 10px;margin:0 0 0 6px;border-radius:6px;background:#eee;color:#444;}
+  .rangeBtns button{font-size:13px;padding:4px 10px;margin:0 0 0 6px;border-radius:6px;background:#eee;color:#444;font-weight:normal;}
   .rangeBtns button.active{background:#c0392b;color:#fff;}
 </style>
 </head>
@@ -43,9 +47,16 @@
     <button data-n="120" onclick="setRange(120)" class="active">120日</button>
     <button data-n="250" onclick="setRange(250)">250日</button>
   </div>
-  <div class="chartTitle">价格走势(收盘价 / MA20 / MA60)</div>
+  <div class="chartTitle">价格走势</div>
+  <div class="legend">
+    <span class="dot" style="background:#c0392b"></span>收盘价
+    <span class="dot" style="background:#2c5aa0"></span>MA20
+    <span class="dot" style="background:#e67e22"></span>MA60
+  </div>
+  <div class="hoverInfo" id="hoverInfo">&nbsp;</div>
   <div class="chartWrap"><canvas id="priceChart"></canvas></div>
   <div class="chartTitle">成交量走势</div>
+  <div class="legend"><span class="dot" style="background:#c0392b"></span>收涨<span class="dot" style="background:#1e8449"></span>收跌</div>
   <div class="chartWrap vol"><canvas id="volChart"></canvas></div>
 </div>
 <div class="box small">
@@ -83,67 +94,170 @@ async function getK(code,fqt){
   return {name:j.data.name||code, rows:j.data.klines.map(function(s){var p=s.split(',');return [p[0],+p[1],+p[2]];})};
 }
 
-/* ---- 图表相关 ---- */
-var priceChartObj=null, volChartObj=null, chartData=null, curRange=120;
+/* ---------- 图表(原生 canvas 绘制,不依赖任何外部库/CDN) ---------- */
+var chartData=null, curRange=120;
+var lastDatesFull=[], lastLabels=[], lastClose=[], lastM20=[], lastM60=[], lastVol=[];
+var PADL=46, PADR=10, PADT=10, PADB=20;
+
 function fmtVol(v){
   if(v>=1e8) return (v/1e8).toFixed(2)+'亿';
   if(v>=1e4) return (v/1e4).toFixed(1)+'万';
-  return v;
+  return Math.round(v);
+}
+function setupCanvas(canvas){
+  var dpr=window.devicePixelRatio||1;
+  var rect=canvas.getBoundingClientRect();
+  var w=Math.max(1,rect.width), h=Math.max(1,rect.height);
+  canvas.width=Math.round(w*dpr); canvas.height=Math.round(h*dpr);
+  var ctx=canvas.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  return {ctx:ctx,w:w,h:h};
+}
+function drawXAxisLabels(ctx,W,H,labels,plotW){
+  ctx.fillStyle='#999'; ctx.font='10px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='top';
+  var n=labels.length; if(n<2)return;
+  var xTicks=Math.min(6,n);
+  for(var t=0;t<xTicks;t++){
+    var idx=Math.round(t*(n-1)/(xTicks-1));
+    var px=PADL+idx/(n-1)*plotW;
+    ctx.fillText(labels[idx], px, H-PADB+4);
+  }
+}
+function drawPriceChart(canvas,labels,close,m20,m60,hoverIdx){
+  var o=setupCanvas(canvas), ctx=o.ctx, W=o.w, H=o.h;
+  ctx.clearRect(0,0,W,H);
+  var n=close.length; if(n<2)return;
+  var plotW=W-PADL-PADR, plotH=H-PADT-PADB;
+  var all=close.concat(m20.filter(function(v){return v!=null;})).concat(m60.filter(function(v){return v!=null;}));
+  var minV=Math.min.apply(null,all), maxV=Math.max.apply(null,all);
+  var pad=(maxV-minV)*0.06||1; minV-=pad; maxV+=pad;
+  function X(i){return PADL+i/(n-1)*plotW;}
+  function Y(v){return PADT+(1-(v-minV)/(maxV-minV))*plotH;}
+  ctx.strokeStyle='#eee'; ctx.fillStyle='#999'; ctx.font='10px sans-serif'; ctx.textAlign='right'; ctx.textBaseline='middle'; ctx.lineWidth=1;
+  var steps=4;
+  for(var s=0;s<=steps;s++){
+    var v=minV+(maxV-minV)*s/steps, yy=Y(v);
+    ctx.beginPath();ctx.moveTo(PADL,yy);ctx.lineTo(W-PADR,yy);ctx.stroke();
+    ctx.fillText(v.toFixed(2),PADL-6,yy);
+  }
+  drawXAxisLabels(ctx,W,H,labels,plotW);
+  // 收盘价面积填充
+  ctx.beginPath();
+  for(var i=0;i<n;i++){var px=X(i),py=Y(close[i]); if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);}
+  ctx.lineTo(X(n-1),PADT+plotH); ctx.lineTo(X(0),PADT+plotH); ctx.closePath();
+  ctx.fillStyle='rgba(192,57,43,.08)'; ctx.fill();
+  function drawLine(arr,color,width){
+    ctx.strokeStyle=color; ctx.lineWidth=width; ctx.beginPath();
+    var started=false;
+    for(var i=0;i<arr.length;i++){
+      if(arr[i]==null){started=false;continue;}
+      var px=X(i), py=Y(arr[i]);
+      if(!started){ctx.moveTo(px,py);started=true;} else ctx.lineTo(px,py);
+    }
+    ctx.stroke();
+  }
+  drawLine(m60,'#e67e22',1.3);
+  drawLine(m20,'#2c5aa0',1.3);
+  drawLine(close,'#c0392b',2);
+  if(hoverIdx!=null){
+    var hx=X(hoverIdx), hy=Y(close[hoverIdx]);
+    ctx.strokeStyle='#aaa'; ctx.setLineDash([3,3]); ctx.lineWidth=1;
+    ctx.beginPath();ctx.moveTo(hx,PADT);ctx.lineTo(hx,PADT+plotH);ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle='#c0392b'; ctx.beginPath(); ctx.arc(hx,hy,3.2,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle='#fff'; ctx.lineWidth=1.2; ctx.stroke();
+  }
+}
+function drawVolChart(canvas,labels,vol,close,hoverIdx){
+  var o=setupCanvas(canvas), ctx=o.ctx, W=o.w, H=o.h;
+  ctx.clearRect(0,0,W,H);
+  var n=vol.length; if(n<1)return;
+  var plotW=W-PADL-PADR, plotH=H-PADT-PADB;
+  var maxV=Math.max.apply(null,vol)*1.08||1;
+  function Y(v){return PADT+(1-v/maxV)*plotH;}
+  ctx.strokeStyle='#eee'; ctx.fillStyle='#999'; ctx.font='10px sans-serif'; ctx.textAlign='right'; ctx.textBaseline='middle'; ctx.lineWidth=1;
+  var steps=3;
+  for(var s=0;s<=steps;s++){
+    var v=maxV*s/steps, yy=Y(v);
+    ctx.beginPath();ctx.moveTo(PADL,yy);ctx.lineTo(W-PADR,yy);ctx.stroke();
+    ctx.fillText(fmtVol(v),PADL-6,yy);
+  }
+  drawXAxisLabels(ctx,W,H,labels,plotW);
+  var barW=Math.max(1,plotW/n*0.7);
+  for(var i=0;i<n;i++){
+    var cx=PADL+(i+0.5)/n*plotW;
+    var top=Y(vol[i]);
+    var up = i===0 ? true : close[i]>=close[i-1];
+    ctx.fillStyle = up? 'rgba(192,57,43,.75)':'rgba(30,132,73,.75)';
+    ctx.fillRect(cx-barW/2, top, barW, (PADT+plotH)-top);
+  }
+  if(hoverIdx!=null){
+    var hx=PADL+(hoverIdx+0.5)/n*plotW;
+    ctx.strokeStyle='#aaa'; ctx.setLineDash([3,3]); ctx.lineWidth=1;
+    ctx.beginPath();ctx.moveTo(hx,PADT);ctx.lineTo(hx,PADT+plotH);ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+function updateHover(idx){
+  var priceCanvas=document.getElementById('priceChart'), volCanvas=document.getElementById('volChart');
+  if(!priceCanvas||!lastLabels.length)return;
+  drawPriceChart(priceCanvas,lastLabels,lastClose,lastM20,lastM60,idx);
+  drawVolChart(volCanvas,lastLabels,lastVol,lastClose,idx);
+  var info=document.getElementById('hoverInfo');
+  if(idx==null){info.innerHTML='&nbsp;';return;}
+  var c=lastClose[idx], m20=lastM20[idx], m60=lastM60[idx], v=lastVol[idx];
+  var txt='📅 '+lastDatesFull[idx]+'　收盘 <b>'+c.toFixed(2)+'</b>';
+  if(m20!=null) txt+='　MA20 '+m20.toFixed(2);
+  if(m60!=null) txt+='　MA60 '+m60.toFixed(2);
+  txt+='　成交量 '+fmtVol(v);
+  info.innerHTML=txt;
 }
 function setRange(n){
   curRange=n;
-  var btns=document.querySelectorAll('#rangeBtns button');
-  btns.forEach(function(b){b.classList.toggle('active', +b.dataset.n===n);});
+  document.querySelectorAll('#rangeBtns button').forEach(function(b){b.classList.toggle('active', +b.dataset.n===n);});
   if(chartData) renderCharts(chartData);
 }
 function renderCharts(data){
   chartData=data;
   var start=Math.max(0, data.dates.length-curRange);
-  var labels=data.dates.slice(start).map(x=>x.slice(5));
-  var c=data.close.slice(start), m20s=data.m20.slice(start), m60s=data.m60.slice(start), v=data.vol.slice(start);
+  lastDatesFull=data.dates.slice(start);
+  lastLabels=lastDatesFull.map(function(x){return x.slice(5);});
+  lastClose=data.close.slice(start);
+  lastM20=data.m20.slice(start);
+  lastM60=data.m60.slice(start);
+  lastVol=data.vol.slice(start);
   document.getElementById('chartBox').style.display='block';
-  if(priceChartObj) priceChartObj.destroy();
-  if(volChartObj) volChartObj.destroy();
-
-  var ctx1=document.getElementById('priceChart').getContext('2d');
-  priceChartObj=new Chart(ctx1,{
-    type:'line',
-    data:{labels:labels,datasets:[
-      {label:'收盘价',data:c,borderColor:'#c0392b',backgroundColor:'rgba(192,57,43,.08)',borderWidth:2,pointRadius:0,tension:0.15,fill:true},
-      {label:'MA20',data:m20s,borderColor:'#2c5aa0',borderWidth:1.3,pointRadius:0,tension:0.15},
-      {label:'MA60',data:m60s,borderColor:'#e67e22',borderWidth:1.3,pointRadius:0,tension:0.15}
-    ]},
-    options:{
-      responsive:true,maintainAspectRatio:false,
-      interaction:{mode:'index',intersect:false},
-      plugins:{legend:{position:'top',labels:{boxWidth:12,font:{size:11}}},
-        tooltip:{callbacks:{label:function(ctx){return ctx.dataset.label+': '+ctx.formattedValue;}}}},
-      scales:{
-        x:{ticks:{maxTicksLimit:7,font:{size:10}},grid:{display:false}},
-        y:{ticks:{font:{size:10}},grid:{color:'#eee'}}
-      }
-    }
+  updateHover(null);
+}
+function attachHoverEvents(){
+  var priceCanvas=document.getElementById('priceChart'), volCanvas=document.getElementById('volChart');
+  function idxFromClientX(canvas,clientX){
+    var rect=canvas.getBoundingClientRect();
+    var plotW=rect.width-PADL-PADR;
+    var n=lastLabels.length; if(n<2)return null;
+    var idx=Math.round((clientX-rect.left-PADL)/plotW*(n-1));
+    return Math.max(0,Math.min(n-1,idx));
+  }
+  function onMove(e){ if(!lastLabels.length)return; updateHover(idxFromClientX(e.currentTarget,e.clientX)); }
+  function onLeave(){ updateHover(null); }
+  function onTouch(e){
+    if(!lastLabels.length||!e.touches||!e.touches[0])return;
+    updateHover(idxFromClientX(e.currentTarget,e.touches[0].clientX));
+    e.preventDefault();
+  }
+  [priceCanvas,volCanvas].forEach(function(cv){
+    cv.addEventListener('mousemove',onMove);
+    cv.addEventListener('mouseleave',onLeave);
+    cv.addEventListener('touchmove',onTouch,{passive:false});
+    cv.addEventListener('touchend',onLeave);
   });
-
-  var volColors=c.map(function(val,idx){
-    if(idx===0) return '#999';
-    return val>=c[idx-1] ? 'rgba(192,57,43,.75)' : 'rgba(30,132,73,.75)';
-  });
-  var ctx2=document.getElementById('volChart').getContext('2d');
-  volChartObj=new Chart(ctx2,{
-    type:'bar',
-    data:{labels:labels,datasets:[{label:'成交量',data:v,backgroundColor:volColors,barPercentage:0.9,categoryPercentage:0.9}]},
-    options:{
-      responsive:true,maintainAspectRatio:false,
-      plugins:{legend:{display:false},
-        tooltip:{callbacks:{label:function(ctx){return '成交量: '+fmtVol(ctx.raw);}}}},
-      scales:{
-        x:{ticks:{maxTicksLimit:7,font:{size:10}},grid:{display:false}},
-        y:{ticks:{font:{size:10},callback:function(val){return fmtVol(val);}},grid:{color:'#eee'}}
-      }
-    }
+  var resizeTimer=null;
+  window.addEventListener('resize',function(){
+    clearTimeout(resizeTimer);
+    resizeTimer=setTimeout(function(){ if(chartData) updateHover(null); },150);
   });
 }
+attachHoverEvents();
 
 async function run(){
   var code=document.getElementById('code').value.trim();
