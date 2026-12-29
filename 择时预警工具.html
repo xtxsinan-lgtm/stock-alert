@@ -34,6 +34,7 @@
   .rangeBtns button.active{background:#c0392b;color:#fff;}
   details.paramsBox{background:#fff;border-radius:12px;padding:16px 20px;margin:14px 0;box-shadow:0 1px 4px rgba(0,0,0,.08);}
   details.paramsBox summary{font-size:17px;font-weight:bold;cursor:pointer;}
+  select.stratSelect{font-size:15px;padding:8px 10px;border:1.5px solid #bbb;border-radius:6px;width:100%;background:#fff;color:#222;}
   .paramGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:14px 0;}
   .paramGrid label{font-size:14px;color:#333;display:flex;flex-direction:column;gap:4px;}
   .paramGrid input{font-size:15px;padding:6px 8px;width:auto;border:1.5px solid #bbb;border-radius:6px;}
@@ -63,16 +64,13 @@
 <div id="result"></div>
 
 <details class="paramsBox" id="paramsBox">
-  <summary>⚙️ 信号参数(点击展开,可自行调整门槛)</summary>
-  <p class="small">下面两个信号结构对称:成交量条件相同,价格条件方向相反。默认值来自15只沪深300成分股的历史回测(见项目内《择时策略回测分析报告.md》"双向策略"一节)。调整后点"应用参数"会立即重新计算预警信号、图表买卖点与下方策略回测。</p>
-  <div class="paramGrid">
-    <label>成交量短期均线(日)<input id="pVolShort" type="number" value="5" min="2" max="120"></label>
-    <label>成交量长期均线(日)<input id="pVolLong" type="number" value="60" min="10" max="250"></label>
-    <label>放量倍数阈值(短/长均量 &gt;)<input id="pVolK" type="number" value="1.8" step="0.1" min="1" max="6"></label>
-    <label>涨跌幅统计窗口(日)<input id="pRetN" type="number" value="5" min="1" max="30"></label>
-    <label>卖出:顶部N日涨跌幅 &lt; (%)<input id="pTop" type="number" value="2" step="0.5"></label>
-    <label>买入:底部N日涨跌幅 &gt; (%)<input id="pBottom" type="number" value="-2" step="0.5"></label>
+  <summary>⚙️ 择时策略与参数(点击展开,可切换策略、自行调整门槛)</summary>
+  <p class="small">选择一种择时策略,用于下方图表的买卖点标记与策略回测;每种策略的参数都可自行调整,改完点"应用参数"立即重新计算。趋势破位、RSI过热回落、大盘风控三条风险提示始终计算,与策略选择无关。</p>
+  <div class="paramGrid" style="grid-template-columns:1fr">
+    <label>择时策略<select id="stratSelect" class="stratSelect" onchange="onStrategyChange()"></select></label>
   </div>
+  <p class="small" id="stratDesc"></p>
+  <div class="paramGrid" id="paramGrid"></div>
   <div class="paramBtns">
     <button onclick="applyParams()">应用参数,重新计算</button>
     <button class="secondary" onclick="resetParams()">恢复默认</button>
@@ -91,6 +89,7 @@
     <span class="dot" style="background:#c0392b"></span>收盘价
     <span class="dot" style="background:#2c5aa0"></span>MA20
     <span class="dot" style="background:#e67e22"></span>MA60
+    <span id="bandLegend" style="display:none"><span class="dot" style="background:#8e44ad"></span>布林上下轨</span>
     <span class="tri up"></span>买入
     <span class="tri down"></span>卖出
   </div>
@@ -104,27 +103,64 @@
 </div>
 
 <div class="box" id="btBox" style="display:none">
-  <div class="title" style="font-size:19px">📊 策略回测:放量滞跌买入 / 量增价滞卖出</div>
+  <div class="title" style="font-size:19px">📊 策略回测:<span id="btStratName"></span></div>
   <div id="btSummary"></div>
   <div class="tradeWrap"><table class="tradeTable" id="tradeTable"></table></div>
 </div>
 
 <div class="box small">
-  <b>五个信号说明</b>(均基于收盘数据,建议次日参考,门槛均可在上方"信号参数"中调整):<br>
-  ① <b>量增价滞</b>(卖出参考):成交量放大、但涨幅不足 —— 疑似高位出货;<br>
-  ② <b>趋势破位</b>:收盘价跌破60日均线 —— 中期趋势转弱;<br>
-  ③ <b>RSI过热回落</b>:RSI指标冲上75后跌破70 —— 短期过热降温;<br>
-  ④ <b>大盘风控</b>:沪深300指数低于200日均线 —— 系统性风险偏高;<br>
-  ⑤ <b>放量滞跌</b>(买入参考):成交量放大、但跌幅有限 —— 疑似止跌承接,与①对称。<br><br>
-  ⚠️ <b>重要提醒</b>:15只沪深300成分股的历史回测显示,这套"放量滞跌买入/量增价滞卖出"双向策略在近1年、3年、5年均<b>没有稳定跑赢一直持有</b>(3年差距最大,5年基本打平)。信号能提供参考,但不构成投资建议,请勿据此直接买卖。
+  <b>信号说明</b>(均基于收盘数据,建议次日参考):<br>
+  💡 <b>策略买卖信号</b>:由上方"择时策略与参数"中选定的策略实时计算,决定图表买卖点标记与下方策略回测。目前提供7种可选策略(量价背离、均线金叉死叉、MACD、布林带、RSI超买超卖、N日新高新低突破、KDJ),默认"量价背离(量增价滞卖出/放量滞跌买入)",每种策略的参数都可自行调整。<br>
+  ⚠️ <b>通用风险提示</b>(与策略选择无关,始终计算):趋势破位(收盘跌破60日均线)、RSI过热回落(RSI14冲上75后跌破70)、大盘风控(沪深300低于200日均线)。<br><br>
+  ⚠️ <b>重要提醒</b>:默认的"量价背离"双向策略经15只沪深300成分股历史回测验证,近1年、3年、5年均<b>没有稳定跑赢一直持有</b>(详见项目README与回测报告)。新增的均线金叉死叉、MACD、布林带、RSI超买超卖、N日新高新低突破、KDJ等策略尚未经过同等历史回测检验,仅供学习探索参考。所有信号都不构成投资建议,请勿据此直接买卖。
 </div>
 <script>
 function ma(a,n){var r=Array(a.length).fill(null),s=0;for(var i=0;i<a.length;i++){s+=a[i];if(i>=n)s-=a[i-n];if(i>=n-1)r[i]=s/n;}return r;}
+function ema(a,n){var k=2/(n+1),out=Array(a.length),prev=a[0];out[0]=prev;for(var i=1;i<a.length;i++){prev=a[i]*k+prev*(1-k);out[i]=prev;}return out;}
+function stddev(a,n){
+  var out=Array(a.length).fill(null);
+  for(var i=n-1;i<a.length;i++){
+    var s=0; for(var j=i-n+1;j<=i;j++) s+=a[j];
+    var mean=s/n, v=0;
+    for(var j2=i-n+1;j2<=i;j2++) v+=(a[j2]-mean)*(a[j2]-mean);
+    out[i]=Math.sqrt(v/n);
+  }
+  return out;
+}
+function rollingMax(a,n){var out=Array(a.length).fill(null);for(var i=n;i<a.length;i++){var m=-Infinity;for(var j=i-n;j<i;j++)if(a[j]>m)m=a[j];out[i]=m;}return out;}
+function rollingMin(a,n){var out=Array(a.length).fill(null);for(var i=n;i<a.length;i++){var m=Infinity;for(var j=i-n;j<i;j++)if(a[j]<m)m=a[j];out[i]=m;}return out;}
+function rollingExtremeIncl(a,n,isMax){
+  var out=Array(a.length).fill(null);
+  for(var i=n-1;i<a.length;i++){
+    var m=a[i-n+1];
+    for(var j=i-n+2;j<=i;j++){ if(isMax? a[j]>m : a[j]<m) m=a[j]; }
+    out[i]=m;
+  }
+  return out;
+}
 function rsi(c,n){n=n||14;var r=Array(c.length).fill(null),ag=0,al=0;
  for(var i=1;i<c.length;i++){var ch=c[i]-c[i-1],g=ch>0?ch:0,l=ch<0?-ch:0;
   if(i<=n){ag+=g/n;al+=l/n;if(i===n)r[i]=al===0?100:100-100/(1+ag/al);}
   else{ag=(ag*(n-1)+g)/n;al=(al*(n-1)+l)/n;r[i]=al===0?100:100-100/(1+ag/al);}}
  return r;}
+function macdCalc(close,fast,slow,sig){
+  var ef=ema(close,fast), es=ema(close,slow);
+  var dif=close.map(function(_,i){return ef[i]-es[i];});
+  var dea=ema(dif,sig);
+  return {dif:dif,dea:dea};
+}
+function kdjCalc(close,high,low,n,m1,m2){
+  var hh=rollingExtremeIncl(high,n,true), ll=rollingExtremeIncl(low,n,false);
+  var len=close.length, K=Array(len).fill(null), D=Array(len).fill(null);
+  var k=50,d=50;
+  for(var i=0;i<len;i++){
+    if(hh[i]==null||ll[i]==null) continue;
+    var rsv = hh[i]===ll[i] ? 50 : (close[i]-ll[i])/(hh[i]-ll[i])*100;
+    k=(k*(m1-1)+rsv)/m1; d=(d*(m2-1)+k)/m2;
+    K[i]=k; D[i]=d;
+  }
+  return {K:K,D:D};
+}
 /* 行情数据源: 腾讯行情接口(后复权,支持跨域直接fetch,分页拉取覆盖约10年历史) */
 function tcSym(code){ if(code==='000300') return 'sh000300'; return (/^[569]/.test(code)?'sh':'sz')+code; }
 async function fetchTcPage(sym,endDate,count,retries){
@@ -155,7 +191,8 @@ async function getK(code,pages){
     if(page.name) name=page.name;
     var rows=page.rows;
     if(!rows.length) break;
-    rows.forEach(function(r){ map[r[0]]=[r[0],+r[2],+r[5]]; });
+    // row: [date, open, close, high, low, volume]
+    rows.forEach(function(r){ map[r[0]]=[r[0],+r[2],+r[5],+r[3],+r[4]]; });
     var oldest=rows[0][0];
     if(endDate===oldest) break;
     var dt=new Date(oldest+'T00:00:00Z'); dt.setUTCDate(dt.getUTCDate()-1);
@@ -167,57 +204,216 @@ async function getK(code,pages){
   return {name:name||code, rows:dates.map(function(d){return map[d];})};
 }
 
-/* ---------- 策略参数 ---------- */
-var DEFAULT_PARAMS={volShort:5, volLong:60, volK:1.8, retN:5, top:0.02, bottom:-0.02};
-var params=Object.assign({}, DEFAULT_PARAMS);
+/* ---------- 择时策略注册表 ---------- */
+/* 每个策略: params(参数元信息,用于生成表单) + compute(data,p) -> {buy[],sell[],buyText[],sellText[]}(可选 upper[]/lower[] 用于图表叠加) */
+var STRATS = {
+  volDivergence:{
+    name:'量价背离(量增价滞/放量滞跌,默认)',
+    shortDesc:'放量上涨但涨不动则卖出(疑似高位出货),放量下跌但跌不动则买入(疑似止跌承接)。两个信号结构对称,默认参数来自15只沪深300成分股的历史回测。',
+    params:[
+      {key:'volShort',label:'成交量短期均线(日)',type:'int',def:5,min:2,max:120,step:1},
+      {key:'volLong',label:'成交量长期均线(日)',type:'int',def:60,min:10,max:250,step:1},
+      {key:'volK',label:'放量倍数阈值(短/长均量 &gt;)',type:'float',def:1.8,min:1,max:6,step:0.1},
+      {key:'retN',label:'涨跌幅统计窗口(日)',type:'int',def:5,min:1,max:30,step:1},
+      {key:'top',label:'卖出:顶部N日涨跌幅 &lt; (%)',type:'pct',def:2,step:0.5},
+      {key:'bottom',label:'买入:底部N日涨跌幅 &gt; (%)',type:'pct',def:-2,step:0.5}
+    ],
+    compute:function(d,p){
+      var vs=ma(d.vol,p.volShort), vl=ma(d.vol,p.volLong);
+      var n=d.close.length, buy=Array(n).fill(false), sell=Array(n).fill(false);
+      var buyText=Array(n).fill(null), sellText=Array(n).fill(null);
+      var warm=Math.max(p.volLong,p.retN);
+      for(var i=warm;i<n;i++){
+        if(vs[i]==null||vl[i]==null||vl[i]===0) continue;
+        var r=vs[i]/vl[i], rn=d.close[i]/d.close[i-p.retN]-1;
+        if(r>p.volK){
+          if(rn<p.top){ sell[i]=true; sellText[i]='近'+p.retN+'日成交量放大到平时的'+r.toFixed(1)+'倍,但涨幅仅'+(rn*100).toFixed(1)+'%,疑似高位出货'; }
+          if(rn>p.bottom){ buy[i]=true; buyText[i]='近'+p.retN+'日成交量放大到平时的'+r.toFixed(1)+'倍,但跌幅仅'+(rn*100).toFixed(1)+'%,疑似止跌承接'; }
+        }
+      }
+      return {buy:buy,sell:sell,buyText:buyText,sellText:sellText};
+    }
+  },
+  maCross:{
+    name:'均线金叉死叉(趋势跟随)',
+    shortDesc:'短期均线上穿长期均线(金叉)买入,下穿(死叉)卖出 —— 最经典的趋势跟随策略,趋势市有效、震荡市容易反复被打脸。',
+    params:[
+      {key:'shortN',label:'短期均线(日)',type:'int',def:20,min:2,max:120,step:1},
+      {key:'longN',label:'长期均线(日)',type:'int',def:60,min:5,max:250,step:1}
+    ],
+    compute:function(d,p){
+      var ms=ma(d.close,p.shortN), ml=ma(d.close,p.longN);
+      var n=d.close.length, buy=Array(n).fill(false), sell=Array(n).fill(false);
+      var buyText=Array(n).fill(null), sellText=Array(n).fill(null);
+      for(var i=1;i<n;i++){
+        if(ms[i]==null||ml[i]==null||ms[i-1]==null||ml[i-1]==null) continue;
+        if(ms[i-1]<=ml[i-1]&&ms[i]>ml[i]){ buy[i]=true; buyText[i]='MA'+p.shortN+'('+ms[i].toFixed(2)+')上穿MA'+p.longN+'('+ml[i].toFixed(2)+'),金叉'; }
+        if(ms[i-1]>=ml[i-1]&&ms[i]<ml[i]){ sell[i]=true; sellText[i]='MA'+p.shortN+'('+ms[i].toFixed(2)+')下穿MA'+p.longN+'('+ml[i].toFixed(2)+'),死叉'; }
+      }
+      return {buy:buy,sell:sell,buyText:buyText,sellText:sellText};
+    }
+  },
+  macdCross:{
+    name:'MACD金叉死叉',
+    shortDesc:'DIF线上穿DEA线(金叉)买入,下穿(死叉)卖出 —— 最常用的趋势动能指标,比均线交叉更及时,但震荡市同样容易出现假信号。',
+    params:[
+      {key:'fast',label:'快线EMA周期',type:'int',def:12,min:2,max:60,step:1},
+      {key:'slow',label:'慢线EMA周期',type:'int',def:26,min:5,max:120,step:1},
+      {key:'signal',label:'信号线EMA周期',type:'int',def:9,min:2,max:60,step:1}
+    ],
+    compute:function(d,p){
+      var m=macdCalc(d.close,p.fast,p.slow,p.signal);
+      var n=d.close.length, buy=Array(n).fill(false), sell=Array(n).fill(false);
+      var buyText=Array(n).fill(null), sellText=Array(n).fill(null);
+      var warm=p.slow+p.signal;
+      for(var i=Math.max(1,warm);i<n;i++){
+        if(m.dif[i-1]<=m.dea[i-1]&&m.dif[i]>m.dea[i]){ buy[i]=true; buyText[i]='DIF('+m.dif[i].toFixed(3)+')上穿DEA('+m.dea[i].toFixed(3)+'),MACD金叉'; }
+        if(m.dif[i-1]>=m.dea[i-1]&&m.dif[i]<m.dea[i]){ sell[i]=true; sellText[i]='DIF('+m.dif[i].toFixed(3)+')下穿DEA('+m.dea[i].toFixed(3)+'),MACD死叉'; }
+      }
+      return {buy:buy,sell:sell,buyText:buyText,sellText:sellText};
+    }
+  },
+  boll:{
+    name:'布林带超跌反弹(均值回归)',
+    shortDesc:'收盘价跌破布林下轨买入(超跌),突破上轨卖出(超涨) —— 均值回归策略,震荡市较有效,单边趋势市容易过早止盈/抄底抄在半山腰。',
+    params:[
+      {key:'period',label:'均线周期(日)',type:'int',def:20,min:5,max:120,step:1},
+      {key:'mult',label:'标准差倍数',type:'float',def:2,min:0.5,max:4,step:0.1}
+    ],
+    compute:function(d,p){
+      var mid=ma(d.close,p.period), sd=stddev(d.close,p.period);
+      var n=d.close.length, buy=Array(n).fill(false), sell=Array(n).fill(false);
+      var buyText=Array(n).fill(null), sellText=Array(n).fill(null);
+      var upper=Array(n).fill(null), lower=Array(n).fill(null);
+      for(var i=0;i<n;i++){
+        if(mid[i]==null||sd[i]==null) continue;
+        upper[i]=mid[i]+p.mult*sd[i]; lower[i]=mid[i]-p.mult*sd[i];
+        if(d.close[i]<lower[i]){ buy[i]=true; buyText[i]='收盘('+d.close[i].toFixed(2)+')跌破布林下轨('+lower[i].toFixed(2)+'),超跌'; }
+        if(d.close[i]>upper[i]){ sell[i]=true; sellText[i]='收盘('+d.close[i].toFixed(2)+')突破布林上轨('+upper[i].toFixed(2)+'),超涨'; }
+      }
+      return {buy:buy,sell:sell,buyText:buyText,sellText:sellText,upper:upper,lower:lower};
+    }
+  },
+  rsiBand:{
+    name:'RSI超买超卖',
+    shortDesc:'RSI跌破超卖线买入,升破超买线卖出 —— 震荡市抄底摸顶参考,单边趋势中可能过早进出场。',
+    params:[
+      {key:'period',label:'RSI周期(日)',type:'int',def:14,min:2,max:60,step:1},
+      {key:'oversold',label:'超卖阈值(买入,&lt;)',type:'int',def:30,min:1,max:50,step:1},
+      {key:'overbought',label:'超买阈值(卖出,&gt;)',type:'int',def:70,min:50,max:99,step:1}
+    ],
+    compute:function(d,p){
+      var R=rsi(d.close,p.period);
+      var n=d.close.length, buy=Array(n).fill(false), sell=Array(n).fill(false);
+      var buyText=Array(n).fill(null), sellText=Array(n).fill(null);
+      for(var i=0;i<n;i++){
+        if(R[i]==null) continue;
+        if(R[i]<p.oversold){ buy[i]=true; buyText[i]='RSI'+p.period+'('+R[i].toFixed(1)+')跌破'+p.oversold+',超卖'; }
+        if(R[i]>p.overbought){ sell[i]=true; sellText[i]='RSI'+p.period+'('+R[i].toFixed(1)+')升破'+p.overbought+',超买'; }
+      }
+      return {buy:buy,sell:sell,buyText:buyText,sellText:sellText};
+    }
+  },
+  breakout:{
+    name:'N日新高新低突破(海龟法则简化版)',
+    shortDesc:'收盘价突破N日新高买入(顺势追涨),跌破M日新低卖出(顺势止损离场) —— 趋势市能吃到主升浪,震荡市容易来回止损。',
+    params:[
+      {key:'buyN',label:'买入:突破N日新高(日)',type:'int',def:20,min:5,max:250,step:1},
+      {key:'sellN',label:'卖出:跌破N日新低(日)',type:'int',def:10,min:5,max:250,step:1}
+    ],
+    compute:function(d,p){
+      var hh=rollingMax(d.high,p.buyN), ll=rollingMin(d.low,p.sellN);
+      var n=d.close.length, buy=Array(n).fill(false), sell=Array(n).fill(false);
+      var buyText=Array(n).fill(null), sellText=Array(n).fill(null);
+      for(var i=0;i<n;i++){
+        if(hh[i]!=null&&d.close[i]>hh[i]){ buy[i]=true; buyText[i]='收盘('+d.close[i].toFixed(2)+')突破近'+p.buyN+'日新高('+hh[i].toFixed(2)+')'; }
+        if(ll[i]!=null&&d.close[i]<ll[i]){ sell[i]=true; sellText[i]='收盘('+d.close[i].toFixed(2)+')跌破近'+p.sellN+'日新低('+ll[i].toFixed(2)+')'; }
+      }
+      return {buy:buy,sell:sell,buyText:buyText,sellText:sellText};
+    }
+  },
+  kdj:{
+    name:'KDJ金叉死叉',
+    shortDesc:'K线上穿D线(金叉)买入,下穿(死叉)卖出 —— A股散户最常用的超买超卖指标之一,对短线波动更敏感。',
+    params:[
+      {key:'n',label:'RSV周期(日)',type:'int',def:9,min:3,max:60,step:1},
+      {key:'m1',label:'K值平滑(日)',type:'int',def:3,min:1,max:20,step:1},
+      {key:'m2',label:'D值平滑(日)',type:'int',def:3,min:1,max:20,step:1}
+    ],
+    compute:function(d,p){
+      var r=kdjCalc(d.close,d.high,d.low,p.n,p.m1,p.m2);
+      var n=d.close.length, buy=Array(n).fill(false), sell=Array(n).fill(false);
+      var buyText=Array(n).fill(null), sellText=Array(n).fill(null);
+      for(var i=1;i<n;i++){
+        if(r.K[i]==null||r.D[i]==null||r.K[i-1]==null||r.D[i-1]==null) continue;
+        if(r.K[i-1]<=r.D[i-1]&&r.K[i]>r.D[i]){ buy[i]=true; buyText[i]='K('+r.K[i].toFixed(1)+')上穿D('+r.D[i].toFixed(1)+'),KDJ金叉'; }
+        if(r.K[i-1]>=r.D[i-1]&&r.K[i]<r.D[i]){ sell[i]=true; sellText[i]='K('+r.K[i].toFixed(1)+')下穿D('+r.D[i].toFixed(1)+'),KDJ死叉'; }
+      }
+      return {buy:buy,sell:sell,buyText:buyText,sellText:sellText};
+    }
+  }
+};
+var STRAT_ORDER=['volDivergence','maCross','macdCross','boll','rsiBand','breakout','kdj'];
+
+var curStratId='volDivergence';
+var paramState={};
+function getParams(id){
+  if(!paramState[id]){
+    var p={};
+    STRATS[id].params.forEach(function(def){ p[def.key]=def.type==='pct'? def.def/100 : def.def; });
+    paramState[id]=p;
+  }
+  return paramState[id];
+}
+function populateStratSelect(){
+  var sel=document.getElementById('stratSelect');
+  sel.innerHTML=STRAT_ORDER.map(function(id){return '<option value="'+id+'">'+STRATS[id].name+'</option>';}).join('');
+  sel.value=curStratId;
+}
+function renderParamPanel(){
+  var strat=STRATS[curStratId];
+  document.getElementById('stratDesc').textContent=strat.shortDesc;
+  var p=getParams(curStratId);
+  var grid=document.getElementById('paramGrid');
+  grid.innerHTML=strat.params.map(function(def){
+    var val = def.type==='pct' ? (p[def.key]*100) : p[def.key];
+    var step = def.step!=null ? def.step : 1;
+    var attrs = 'data-key="'+def.key+'" data-type="'+def.type+'" type="number" value="'+val+'" step="'+step+'"';
+    if(def.min!=null) attrs += ' min="'+def.min+'"';
+    if(def.max!=null) attrs += ' max="'+def.max+'"';
+    return '<label>'+def.label+'<input '+attrs+'></label>';
+  }).join('');
+}
 function readParamsFromUI(){
-  params.volShort=parseInt(document.getElementById('pVolShort').value)||DEFAULT_PARAMS.volShort;
-  params.volLong=parseInt(document.getElementById('pVolLong').value)||DEFAULT_PARAMS.volLong;
-  params.volK=parseFloat(document.getElementById('pVolK').value)||DEFAULT_PARAMS.volK;
-  params.retN=parseInt(document.getElementById('pRetN').value)||DEFAULT_PARAMS.retN;
-  params.top=(parseFloat(document.getElementById('pTop').value)/100);
-  if(isNaN(params.top))params.top=DEFAULT_PARAMS.top;
-  params.bottom=(parseFloat(document.getElementById('pBottom').value)/100);
-  if(isNaN(params.bottom))params.bottom=DEFAULT_PARAMS.bottom;
+  var strat=STRATS[curStratId], p=getParams(curStratId);
+  var inputs=document.querySelectorAll('#paramGrid input[data-key]');
+  inputs.forEach(function(inp){
+    var def=strat.params.filter(function(d){return d.key===inp.dataset.key;})[0];
+    var v=parseFloat(inp.value);
+    if(isNaN(v)) v=def.def;
+    p[inp.dataset.key] = def.type==='pct' ? v/100 : (def.type==='int'? Math.round(v): v);
+  });
 }
-function writeParamsToUI(){
-  document.getElementById('pVolShort').value=params.volShort;
-  document.getElementById('pVolLong').value=params.volLong;
-  document.getElementById('pVolK').value=params.volK;
-  document.getElementById('pRetN').value=params.retN;
-  document.getElementById('pTop').value=(params.top*100);
-  document.getElementById('pBottom').value=(params.bottom*100);
-}
-function resetParams(){
-  params=Object.assign({}, DEFAULT_PARAMS);
-  writeParamsToUI();
+function onStrategyChange(){
+  curStratId=document.getElementById('stratSelect').value;
+  renderParamPanel();
   applyParams();
 }
 function applyParams(){
   readParamsFromUI();
   if(!fullData) return;
-  signals=computeSignals(fullData.close, fullData.vol, params);
+  signals=STRATS[curStratId].compute(fullData, getParams(curStratId));
   renderWarnings();
   computeAndRenderBacktest();
 }
-
-/* ---------- 信号 & 回测(与 roundtrip_backtest.py 逻辑一致) ---------- */
-function computeSignals(close, vol, p){
-  var vs=ma(vol,p.volShort), vl=ma(vol,p.volLong);
-  var n=close.length, buy=Array(n).fill(false), sell=Array(n).fill(false);
-  var ratio=Array(n).fill(null), retArr=Array(n).fill(null);
-  var warm=Math.max(p.volLong,p.retN);
-  for(var i=warm;i<n;i++){
-    if(vs[i]==null||vl[i]==null||vl[i]===0) continue;
-    var r=vs[i]/vl[i]; ratio[i]=r;
-    var rn=close[i]/close[i-p.retN]-1; retArr[i]=rn;
-    if(r>p.volK){
-      if(rn<p.top) sell[i]=true;
-      if(rn>p.bottom) buy[i]=true;
-    }
-  }
-  return {buy:buy, sell:sell, ratio:ratio, ret:retArr};
+function resetParams(){
+  paramState[curStratId]=null;
+  getParams(curStratId);
+  renderParamPanel();
+  applyParams();
 }
+
+/* ---------- 回测引擎(与策略无关,吃 signals.buy/sell 通用数组) ---------- */
 var COST=0.001;
 function roundtripReturn(dates,close,buy,sell,startI,endI){
   var pos=0,cash=1,shares=0,pending=null,trades=[];
@@ -246,6 +442,7 @@ var fullData=null, lastStock=null, lastIdx=null, signals=null;
 var btYears=5, btTrades=[];
 var viewStart=0, viewEnd=0;
 var lastDatesFull=[], lastLabels=[], lastClose=[], lastM20=[], lastM60=[], lastVol=[], lastMarkers=[];
+var lastBandUpper=null, lastBandLower=null;
 var PADL=46, PADR=10, PADT=18, PADB=20;
 
 function fmtVol(v){
@@ -272,12 +469,14 @@ function drawXAxisLabels(ctx,W,H,labels,plotW){
     ctx.fillText(labels[idx], px, H-PADB+4);
   }
 }
-function drawPriceChart(canvas,labels,close,m20,m60,hoverIdx,markers){
+function drawPriceChart(canvas,labels,close,m20,m60,hoverIdx,markers,bandUpper,bandLower){
   var o=setupCanvas(canvas), ctx=o.ctx, W=o.w, H=o.h;
   ctx.clearRect(0,0,W,H);
   var n=close.length; if(n<2)return;
   var plotW=W-PADL-PADR, plotH=H-PADT-PADB;
   var all=close.concat(m20.filter(function(v){return v!=null;})).concat(m60.filter(function(v){return v!=null;}));
+  if(bandUpper) all=all.concat(bandUpper.filter(function(v){return v!=null;}));
+  if(bandLower) all=all.concat(bandLower.filter(function(v){return v!=null;}));
   var minV=Math.min.apply(null,all), maxV=Math.max.apply(null,all);
   var pad=(maxV-minV)*0.06||1; minV-=pad; maxV+=pad;
   function X(i){return PADL+i/(n-1)*plotW;}
@@ -295,8 +494,9 @@ function drawPriceChart(canvas,labels,close,m20,m60,hoverIdx,markers){
   for(var i=0;i<n;i++){var px=X(i),py=Y(close[i]); if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);}
   ctx.lineTo(X(n-1),PADT+plotH); ctx.lineTo(X(0),PADT+plotH); ctx.closePath();
   ctx.fillStyle='rgba(192,57,43,.08)'; ctx.fill();
-  function drawLine(arr,color,width){
-    ctx.strokeStyle=color; ctx.lineWidth=width; ctx.beginPath();
+  function drawLine(arr,color,width,dash){
+    ctx.strokeStyle=color; ctx.lineWidth=width; ctx.setLineDash(dash||[]);
+    ctx.beginPath();
     var started=false;
     for(var i=0;i<arr.length;i++){
       if(arr[i]==null){started=false;continue;}
@@ -304,6 +504,11 @@ function drawPriceChart(canvas,labels,close,m20,m60,hoverIdx,markers){
       if(!started){ctx.moveTo(px,py);started=true;} else ctx.lineTo(px,py);
     }
     ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if(bandUpper&&bandLower){
+    drawLine(bandUpper,'#8e44ad',1.1,[4,3]);
+    drawLine(bandLower,'#8e44ad',1.1,[4,3]);
   }
   drawLine(m60,'#e67e22',1.3);
   drawLine(m20,'#2c5aa0',1.3);
@@ -366,7 +571,7 @@ function drawVolChart(canvas,labels,vol,close,hoverIdx){
 function updateHover(idx){
   var priceCanvas=document.getElementById('priceChart'), volCanvas=document.getElementById('volChart');
   if(!priceCanvas||!lastLabels.length)return;
-  drawPriceChart(priceCanvas,lastLabels,lastClose,lastM20,lastM60,idx,lastMarkers);
+  drawPriceChart(priceCanvas,lastLabels,lastClose,lastM20,lastM60,idx,lastMarkers,lastBandUpper,lastBandLower);
   drawVolChart(volCanvas,lastLabels,lastVol,lastClose,idx);
   var info=document.getElementById('hoverInfo');
   if(idx==null){info.innerHTML='&nbsp;';return;}
@@ -387,6 +592,8 @@ function sliceForView(){
   lastM20=fullData.m20.slice(viewStart,viewEnd+1);
   lastM60=fullData.m60.slice(viewStart,viewEnd+1);
   lastVol=fullData.vol.slice(viewStart,viewEnd+1);
+  lastBandUpper = (signals&&signals.upper) ? signals.upper.slice(viewStart,viewEnd+1) : null;
+  lastBandLower = (signals&&signals.lower) ? signals.lower.slice(viewStart,viewEnd+1) : null;
   lastMarkers=btTrades.filter(function(t){return t.i>=viewStart&&t.i<=viewEnd;}).map(function(t){return {idx:t.i-viewStart,price:t.price,side:t.side};});
 }
 function updateChartView(){
@@ -528,6 +735,8 @@ function computeAndRenderBacktest(){
   var bh=buyHoldReturn(close,startI,endI);
   btTrades=res.trades;
   viewStart=startI; viewEnd=endI;
+  document.getElementById('btStratName').textContent=STRATS[curStratId].name;
+  document.getElementById('bandLegend').style.display = signals.upper ? 'inline-block' : 'none';
   renderBtSummary(res.ret,bh,dates[startI],dates[endI],res.trades.length);
   renderTradesTable(res.trades,close,endI);
   document.getElementById('fullYearsLabel').textContent=((new Date(dates[endI])-new Date(dates[0]))/864e5/365).toFixed(1);
@@ -569,26 +778,27 @@ function renderWarnings(){
   var R=rsi(close);
   var ic=lastIdx.close, im200=ma(ic,200);
   var sellWarns=[], buyNotes=[];
+  var stratName=STRATS[curStratId].name;
   if(signals.sell[i]){
-    var ratioS=signals.ratio[i], retS=signals.ret[i];
-    sellWarns.push('① 量增价滞:近'+params.retN+'日成交量放大到平时的 '+(ratioS!=null?ratioS.toFixed(1):'?')+' 倍,但'+params.retN+'日涨幅只有 '+(retS!=null?(retS*100).toFixed(1):'?')+'% —— 疑似高位出货,注意风险');
+    var st=signals.sellText[i];
+    sellWarns.push('📉 策略卖出信号(当前策略:'+stratName+')'+(st?':'+st:'')+' —— 可作为减仓/止盈参考');
   }
-  if(m60[i]&&close[i]<m60[i]) sellWarns.push('② 趋势破位:收盘价已跌破60日均线 —— 中期趋势转弱');
+  if(m60[i]&&close[i]<m60[i]) sellWarns.push('⚠️ 趋势破位:收盘价已跌破60日均线 —— 中期趋势转弱');
   var hot=false,oh=false;
   for(var j=Math.max(15,i-120);j<=i;j++){if(R[j]==null)continue;if(R[j]>75)hot=true;else if(R[j]<70&&hot){oh=(j===i);hot=false;}}
-  if(oh) sellWarns.push('③ RSI过热回落:RSI冲高到75以上后跌破70 —— 短期过热降温');
-  if(im200[ic.length-1]&&ic[ic.length-1]<im200[ic.length-1]) sellWarns.push('④ 大盘风控:沪深300指数低于200日均线 —— 大盘环境偏弱');
+  if(oh) sellWarns.push('⚠️ RSI过热回落:RSI冲高到75以上后跌破70 —— 短期过热降温');
+  if(im200[ic.length-1]&&ic[ic.length-1]<im200[ic.length-1]) sellWarns.push('⚠️ 大盘风控:沪深300指数低于200日均线 —— 大盘环境偏弱');
   if(signals.buy[i]){
-    var ratioB=signals.ratio[i], retB=signals.ret[i];
-    buyNotes.push('⑤ 放量滞跌:近'+params.retN+'日成交量放大到平时的 '+(ratioB!=null?ratioB.toFixed(1):'?')+' 倍,但'+params.retN+'日跌幅只有 '+(retB!=null?(retB*100).toFixed(1):'?')+'% —— 疑似止跌承接,可关注(买入参考)');
+    var bt=signals.buyText[i];
+    buyNotes.push('📈 策略买入信号(当前策略:'+stratName+')'+(bt?':'+bt:'')+' —— 可作为建仓/加仓参考');
   }
   var h='<div class="box"><div class="title">'+lastStock.name+'('+lastStock.code+')  '+dates[i]+'</div>';
-  if(sellWarns.length){h+=sellWarns.map(function(w){return '<div class="warn">⚠️ '+w+'</div>';}).join('');}
+  if(sellWarns.length){h+=sellWarns.map(function(w){return '<div class="warn">'+w+'</div>';}).join('');}
   else{
     var trend=(m20[i]&&close[i]>m20[i]&&m20[i]>m60[i])?'上升趋势(价格>20日线>60日线)':'震荡/中性';
     h+='<div class="ok">✅ 当前无风险预警信号。趋势状态:'+trend+'</div>';
   }
-  if(buyNotes.length){h+=buyNotes.map(function(w){return '<div class="ok">💡 '+w+'</div>';}).join('');}
+  if(buyNotes.length){h+=buyNotes.map(function(w){return '<div class="ok">'+w+'</div>';}).join('');}
   h+='</div>';
   document.getElementById('result').innerHTML=h;
 }
@@ -603,10 +813,11 @@ async function run(){
   try{
     var st=await getK(code), idx=await getK('000300');
     var dates=st.rows.map(r=>r[0]), close=st.rows.map(r=>r[1]), vol=st.rows.map(r=>r[2]);
+    var high=st.rows.map(r=>r[3]), low=st.rows.map(r=>r[4]);
     lastStock={code:code,name:st.name,dates:dates,close:close,vol:vol};
     lastIdx={close:idx.rows.map(r=>r[1])};
-    fullData={dates:dates,close:close,vol:vol,m20:ma(close,20),m60:ma(close,60)};
-    signals=computeSignals(fullData.close,fullData.vol,params);
+    fullData={dates:dates,close:close,vol:vol,high:high,low:low,m20:ma(close,20),m60:ma(close,60)};
+    signals=STRATS[curStratId].compute(fullData, getParams(curStratId));
     renderWarnings();
     document.getElementById('chartBox').style.display='block';
     document.getElementById('btBox').style.display='block';
@@ -617,6 +828,8 @@ async function run(){
   document.getElementById('loading').style.display='none';
 }
 document.getElementById('code').addEventListener('keydown',function(e){if(e.key==='Enter')run();});
+populateStratSelect();
+renderParamPanel();
 </script>
 </body>
 </html>
